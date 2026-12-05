@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   cameraAllowsRobotControls, cameraCanConnect, cameraCleaningAction, cameraCleaningCommand, cameraModelSupport, cameraOwner,
-  cameraPinAccepted, cameraPinRejected, decodeCameraAnswer, encodeCameraOffer, isAck, rankedCodecs,
+  cameraActivation, cameraErrorHint, cameraPinAccepted, cameraPinNotSet, cameraPinRejected, decodeCameraAnswer, nextCameraActivationValue, encodeCameraOffer, isAck, rankedCodecs,
 } from '../shared/camera.js';
 
 /* Ported from the app's CameraModelSupportTest, CameraCleaningTest, CameraSdpEnvelopeTest and CameraLiveSessionTest (PIN replies). */
@@ -112,5 +112,32 @@ describe('offer codecs', () => {
     expect(rankedCodecs('video', [caps[0]!], false)).toBeNull();
     expect(rankedCodecs('audio', [{ mimeType: 'audio/opus', clockRate: 48000, channels: 1 }], false)).toBeNull();
     expect(rankedCodecs('audio', [{ mimeType: 'audio/PCMU', clockRate: 8000 }, { mimeType: 'audio/opus', clockRate: 48000, channels: 2 }], false)!.map((c) => c.mimeType)).toEqual(['audio/opus']);
+  });
+});
+
+describe('camera setup without the official app', () => {
+  it('both known codes for a missing PIN ask for a new one', () => {
+    expect(cameraPinNotSet(-1007)).toBe(true);
+    expect(cameraPinNotSet(-10007)).toBe(true);
+    expect(cameraPinNotSet(-10005)).toBe(false);
+    expect(cameraErrorHint('check_homesec_password', -10007)).toMatch(/No camera PIN or pattern is set/);
+  });
+
+  it('follows the official 257 -> 385 -> 417 -> 4513 -> 8613 path', () => {
+    expect(cameraActivation(257)).toBe('NOT_ACTIVATED');
+    expect(nextCameraActivationValue(257)).toBe(385);
+    expect(nextCameraActivationValue(385)).toBe(417);
+    expect(nextCameraActivationValue(289)).toBe(417);
+    expect(nextCameraActivationValue(417)).toBe(4513);
+    expect(cameraActivation(4513)).toBe('AWAITING_BUTTON');
+    expect(nextCameraActivationValue(4513)).toBeNull();
+    expect(cameraActivation(8613)).toBe('ACTIVATED');
+    expect(nextCameraActivationValue(8613)).toBeNull();
+  });
+
+  it('activates again when remote viewing is off on an activated camera', () => {
+    expect(cameraActivation(11681)).toBe('NOT_ACTIVATED');
+    expect(nextCameraActivationValue(11681)).toBe(7585);
+    expect(cameraActivation(7585)).toBe('AWAITING_BUTTON');
   });
 });

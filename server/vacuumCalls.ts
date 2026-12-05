@@ -1,7 +1,7 @@
 import { FanPower, MopRoute, WaterBoxMode } from '../shared/codes.js';
 import { FloorMaterial, MAX_MAP_COORD_MM } from '../shared/map.js';
 import { toMapDto, type App } from './app.js';
-import { CAMERA_CONTROL_METHODS, cameraAllowsRobotControls, cameraControlTimeoutMs, cameraModelSupport, cameraShowsEntry } from '../shared/camera.js';
+import { CAMERA_CONTROL_METHODS, cameraActivation, cameraAllowsRobotControls, nextCameraActivationValue, cameraControlTimeoutMs, cameraModelSupport, cameraShowsEntry } from '../shared/camera.js';
 import { CAMERA_METHODS } from './vacuum/commands.js';
 import type { JsonValue } from './protocol/json.js';
 import { UserError } from './vacuum/errors.js';
@@ -208,6 +208,24 @@ export const CALLS: Record<string, Call> = {
     }
     const resp = await repo.session.sendCommandRaw(method, params as Record<string, string>);
     return { result: resp.result, error: resp.error };
+  }),
+  cameraActivation: read(async (repo, a) => {
+    if (!cameraShowsEntry(cameraModelSupport(repo.info.model))) throw new UserError('This robot has no supported camera');
+    const readStatus = async () => {
+      const r = (await repo.session.sendCommand('get_camera_status')).result;
+      const v = Array.isArray(r) ? r[0] : r;
+      if (typeof v !== 'number') throw new UserError('The robot reported no camera status');
+      return v;
+    };
+    let status = await readStatus();
+    const value = a['step'] === true ? nextCameraActivationValue(status) : null;
+    let error = null;
+    if (value !== null) {
+      error = (await repo.session.sendCommand('set_camera_status', [value])).error ?? null;
+      await new Promise((r) => setTimeout(r, 1_000));
+      status = await readStatus();
+    }
+    return { cameraStatus: status, activation: cameraActivation(status), error };
   }),
   /** The live view's driving, Go, dock and cleaning controls (CameraMotionController.kt): the tested model only. */
   cameraControl: read(async (repo, a) => {

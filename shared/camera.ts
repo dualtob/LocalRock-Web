@@ -99,7 +99,24 @@ export function encodeCameraOffer(sdp: string, literalLineBreaks: boolean): stri
   return toBase64(`{"sdp":${quoted},"type":"offer"}`);
 }
 
-export class CameraFailure extends Error {}
+export class CameraFailure extends Error {
+  constructor(message: string, readonly code: number | null = null) { super(message); }
+}
+
+export const cameraPinNotSet = (code: number | null) => code === -1007 || code === -10007;
+
+export type CameraActivation = 'ACTIVATED' | 'AWAITING_BUTTON' | 'NOT_ACTIVATED';
+
+export function cameraActivation(cameraStatus: number): CameraActivation {
+  if (cameraStatus & 0x4) return 'ACTIVATED';
+  if ((cameraStatus & 0x3000) === 0x1000) return 'AWAITING_BUTTON';
+  return 'NOT_ACTIVATED';
+}
+
+export function nextCameraActivationValue(cameraStatus: number): number | null {
+  if (cameraActivation(cameraStatus) !== 'NOT_ACTIVATED') return null;
+  return !(cameraStatus & 0x80) ? cameraStatus | 0x80 : !(cameraStatus & 0x20) ? cameraStatus | 0x20 : (cameraStatus & ~0x3004) | 0x1000;
+}
 
 /** Accepts normal JSON and the OEM's literal-CRLF string; the SDP is not rewritten. */
 export function decodeCameraAnswer(encoded: string): string {
@@ -154,8 +171,8 @@ export function cameraOwner(result: unknown): string | null {
 /** The hint for a camera command's error code. */
 export function cameraErrorHint(method: string, code: number | null): string {
   switch (code) {
-    case -1007: return 'This robot reports its camera PIN feature is disabled. Enable remote viewing for it once in the official app, then try again.';
-    case -10012: return "This robot denied camera preview. Remote viewing has to be switched on in the official app while the robot is on Roborock's servers.";
+    case -1007: case -10007: return 'No camera PIN or pattern is set on this robot yet. Enter a new one twice to set it.';
+    case -10012: return 'The robot denied camera preview: its camera is not activated yet. Close video, then use Activate camera.';
     case -10014: return "The robot could not get a video relay (TURN) from the server. The camera needs a local server with camera support, and the robot paired so it can reach it.";
     default: return `${method} was refused by the robot (code ${code ?? 'unavailable'}).`;
   }

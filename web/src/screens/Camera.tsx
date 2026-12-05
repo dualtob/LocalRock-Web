@@ -1,9 +1,10 @@
 import { useEffect, useReducer, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
-  CAMERA_CLEANING_LABEL, CAMERA_VIDEO_TESTS, OEM_MATCH, cameraAllowsRobotControls, cameraCanConnect, cameraCleaningAction,
-  cameraModelSupport, type CameraVideoQuality, type CameraVideoTest, type DriveDirection,
+  CAMERA_CLEANING_LABEL, CAMERA_VIDEO_TESTS, CameraFailure, OEM_MATCH, cameraAllowsRobotControls, cameraCanConnect, cameraCleaningAction,
+  cameraModelSupport, cameraPinNotSet, type CameraActivation, type CameraVideoQuality, type CameraVideoTest, type DriveDirection,
 } from '../../../shared/camera';
 import { describeState } from '../../../shared/codes';
+import { call } from '../api';
 import { MotionController } from '../camera/motion';
 import { useCameraAvailable, useVideoEnabled } from '../camera/prefs';
 import { LiveSession } from '../camera/session';
@@ -46,6 +47,7 @@ export function CameraScreen({ duid }: { duid: string }) {
   const [pin, setPin] = useState('');
   const [checking, setChecking] = useState(false);
   const [entryError, setEntryError] = useState<string | null>(null);
+  const [newPin, setNewPin] = useState<string | null>(null);
   const checkGen = useRef(0);
   const [viewer, setViewer] = useState(false);
   const [fit, setFit] = useState<FitMode>('fill');
@@ -84,6 +86,7 @@ export function CameraScreen({ duid }: { duid: string }) {
     setChecking(false);
     setEntryError(null);
     setPin('');
+    setNewPin(null);
     setViewer(false);
     setPanel('none');
     setTarget(null);
@@ -138,15 +141,31 @@ export function CameraScreen({ duid }: { duid: string }) {
 
   const submit = (credential: string) => {
     if (!credential.trim() || checking || !allowed()) return;
+    if (newPin === '') {
+      setPin('');
+      if (!/^\d{4,}$/.test(credential)) { setEntryError('Use at least 4 digits or dots.'); return; }
+      setNewPin(credential);
+      setEntryError(null);
+      return;
+    }
+    if (newPin !== null && newPin !== credential) {
+      setPin('');
+      setNewPin('');
+      setEntryError('The two entries do not match. Start again.');
+      return;
+    }
     const gen = ++checkGen.current;
     setChecking(true);
     setEntryError(null);
-    void s.checkCredential(credential).then(() => {
+    void (newPin === null ? s.checkCredential(credential) : s.setCredential(credential)).then(() => {
       if (checkGen.current !== gen) return;
+      setNewPin(null);
       setViewer(true);
       s.start(credential, OEM_MATCH, 'HD');
     }).catch((e: Error) => {
-      if (checkGen.current === gen) setEntryError(e.message || 'Could not check the camera credential. Check the connection and try again.');
+      if (checkGen.current !== gen) return;
+      setEntryError(e.message || 'Could not check the camera credential. Check the connection and try again.');
+      if (e instanceof CameraFailure && cameraPinNotSet(e.code)) { setNewPin(''); setPin(''); }
     }).finally(() => { if (checkGen.current === gen) setChecking(false); });
   };
 
@@ -192,9 +211,12 @@ export function CameraScreen({ duid }: { duid: string }) {
                 </div>
               </div>
             )}
+            {allowed() && <ActivationPanel duid={duid} />}
             <p>
-              Enter the camera {typed ? 'PIN' : 'pattern'} you set for this robot in the official app. LocalRock checks it with the
-              robot and keeps it only while this page is open.
+              {newPin === null ? `Enter the camera ${typed ? 'PIN' : 'pattern'} you set for this robot.`
+                : newPin === '' ? `Enter a new camera ${typed ? 'PIN' : 'pattern'} for this robot.`
+                  : `Enter the new ${typed ? 'PIN' : 'pattern'} again to confirm.`}{' '}
+              LocalRock keeps it only while this page is open.
             </p>
             <p className="muted small mono">{snap.model ?? 'unknown model'}{snap.firmware ? ` · firmware ${snap.firmware}` : ''}</p>
             {typed ? (
@@ -213,11 +235,10 @@ export function CameraScreen({ duid }: { duid: string }) {
             )}
             {checking && <div className="row small"><Spinner /><span>Checking with the robot...</span></div>}
             {entryError && <div className="callout error small"><Icon name="error" /><span>{entryError}</span></div>}
-            <button type="button" className="btn ghost" onClick={() => { setTyped((t) => !t); setPin(''); setEntryError(null); checkGen.current++; setChecking(false); }}>
+            <button type="button" className="btn ghost" onClick={() => { setTyped((t) => !t); setPin(''); if (newPin !== null) setNewPin(''); setEntryError(null); checkGen.current++; setChecking(false); }}>
               {typed ? 'Draw a pattern instead' : 'Use a numeric PIN'}
             </button>
             <p className="muted tiny">
-              Remote viewing has to be switched on once in the official Roborock app, while the robot is on Roborock's servers.
               Driving and Pin-and-Go are available on the S7 MaxV.
             </p>
           </div>
@@ -521,5 +542,65 @@ function PatternInput({ onPattern, disabled }: { onPattern: (digits: string) => 
         if (done.length >= 4) onPattern(done.map((d) => d + 1).join(''));
       }}
     />
+  );
+}
+
+interface ActivationReply { cameraStatus: number; activation: CameraActivation; error: { code?: number; message?: string } | null }
+
+function ActivationPanel({ duid }: { duid: string }) {
+  const [reply, setReply] = useState<ActivationReply | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const alive = useRef(true);
+
+  useEffect(() => {
+    alive.current = true;
+    void call<ActivationReply>(duid, 'cameraActivation', {}).then((r) => { if (alive.current) setReply(r); }).catch(() => undefined);
+    return () => { alive.current = false; };
+  }, [duid]);
+
+  if (!reply || reply.activation === 'ACTIVATED') return null;
+
+  const activate = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      let r = reply;
+      for (let i = 0; i < 3 && r.activation === 'NOT_ACTIVATED'; i++) {
+        r = await call<ActivationReply>(duid, 'cameraActivation', { step: true });
+        if (!alive.current) return;
+        setReply(r);
+        if (r.error) throw new Error(`The robot refused the activation (code ${r.error.code ?? '?'}).`);
+      }
+      const deadline = Date.now() + 60_000;
+      while (r.activation === 'AWAITING_BUTTON' && Date.now() < deadline) {
+        await new Promise((res) => setTimeout(res, 2_000));
+        if (!alive.current) return;
+        r = await call<ActivationReply>(duid, 'cameraActivation', {});
+        setReply(r);
+      }
+      if (r.activation !== 'ACTIVATED') throw new Error(`The camera was not activated (status ${r.cameraStatus}). Try again.`);
+    } catch (e) {
+      if (alive.current) setError((e as Error).message);
+    } finally {
+      if (alive.current) setBusy(false);
+    }
+  };
+
+  return (
+    <div className="callout small">
+      <Icon name="info" />
+      <div className="col tight">
+        <span>
+          {reply.activation === 'AWAITING_BUTTON'
+            ? 'Press the power button on the robot once, briefly.'
+            : 'The camera on this robot is not activated yet, so it will refuse video. After clicking Activate camera, press the power button on the robot within a few seconds.'}
+        </span>
+        {error && <span className="error">{error}</span>}
+        <button type="button" className="btn secondary" disabled={busy} onClick={() => { void activate(); }}>
+          {busy && <Spinner />}Activate camera
+        </button>
+      </div>
+    </div>
   );
 }

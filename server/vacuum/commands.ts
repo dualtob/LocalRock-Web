@@ -579,6 +579,7 @@ export const setCustomizeCleanMode = (s: VacuumSession, modes: RoomCleanMode[]) 
 /** The camera RPCs the browser may send; each takes a bare object or no params, as captured. */
 export const CAMERA_METHODS: ReadonlySet<string> = new Set([
   'check_homesec_password',
+  'set_homesec_password',
   'get_homesec_connect_status',
   'start_camera_preview',
   'stop_camera_preview',

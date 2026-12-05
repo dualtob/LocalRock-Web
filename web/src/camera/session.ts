@@ -109,7 +109,10 @@ export class LiveSession {
 
   private async command(method: string, params: Record<string, unknown> | [] = []): Promise<Rpc> {
     const resp = await call<Rpc>(this.duid, 'cameraRpc', { method, params });
-    if (resp.error) throw new CameraFailure(cameraErrorHint(method, typeof resp.error.code === 'number' ? resp.error.code : null));
+    if (resp.error) {
+      const code = typeof resp.error.code === 'number' ? resp.error.code : null;
+      throw new CameraFailure(cameraErrorHint(method, code), code);
+    }
     return resp;
   }
 
@@ -122,6 +125,11 @@ export class LiveSession {
   /** Checks a PIN or pattern without opening a preview or allocating a connection. */
   async checkCredential(pin: string): Promise<void> {
     await withTimeout(this.checkedPinHash(pin), 10_000, 'Checking the camera credential');
+  }
+
+  async setCredential(pin: string): Promise<void> {
+    await this.command('set_homesec_password', { enable_password: 1, old_password: '', new_password: md5Hex(pin) });
+    await this.checkCredential(pin);
   }
 
   private async checkedPinHash(pin: string): Promise<string> {
