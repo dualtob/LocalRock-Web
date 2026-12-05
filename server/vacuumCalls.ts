@@ -1,7 +1,7 @@
 import { FanPower, MopRoute, WaterBoxMode } from '../shared/codes.js';
 import { FloorMaterial, MAX_MAP_COORD_MM } from '../shared/map.js';
 import { toMapDto, type App } from './app.js';
-import { CAMERA_CONTROL_METHODS, cameraAllowsRobotControls, cameraControlTimeoutMs, cameraModelSupport, cameraShowsEntry } from '../shared/camera.js';
+import { cameraStatusFromReply, cameraStatusWithObstaclePhotos, obstaclePhotosOn, CAMERA_CONTROL_METHODS, cameraAllowsRobotControls, cameraControlTimeoutMs, cameraModelSupport, cameraShowsEntry } from '../shared/camera.js';
 import { CAMERA_METHODS } from './vacuum/commands.js';
 import type { JsonValue } from './protocol/json.js';
 import { UserError } from './vacuum/errors.js';
@@ -208,6 +208,25 @@ export const CALLS: Record<string, Call> = {
     }
     const resp = await repo.session.sendCommandRaw(method, params as Record<string, string>);
     return { result: resp.result, error: resp.error };
+  }),
+  /**
+   * Whether the robot keeps obstacle photos, and switching that. Robots that answer get_camera_status
+   * with no camera_status word get {cameraStatus: null} and are never written to.
+   */
+  obstaclePhotos: read(async (repo, a) => {
+    const want = a['on'] === undefined ? null : bool(a['on'], 'obstacle photos');
+    const readStatus = async () => {
+      const resp = await repo.session.sendCommand('get_camera_status');
+      return resp.error ? null : cameraStatusFromReply(resp.result);
+    };
+    const before = await readStatus();
+    if (before === null) return { cameraStatus: null, on: false, sent: null, error: null };
+    const value = want === null ? null : cameraStatusWithObstaclePhotos(before, want);
+    if (value === null) return { cameraStatus: before, on: obstaclePhotosOn(before), sent: null, error: null };
+    const resp = await repo.session.sendCommand('set_camera_status', [value]);
+    await new Promise((r) => setTimeout(r, 1_000));
+    const after = (await readStatus()) ?? before;
+    return { cameraStatus: after, on: obstaclePhotosOn(after), sent: value, error: resp.error ?? null };
   }),
   /** The live view's driving, Go, dock and cleaning controls (CameraMotionController.kt): the tested model only. */
   cameraControl: read(async (repo, a) => {

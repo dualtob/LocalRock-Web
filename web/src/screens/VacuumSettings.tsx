@@ -346,7 +346,10 @@ export function RobotSettingsTab({ snap, rooms, actions }: { snap: VacuumSnapsho
 
         {sectionHas(snap, 'OBSTACLE') && (
           <Panel title="Obstacles" id="settings-obstacle">
-            <div className="setting-list"><FeatureRows snap={snap} actions={actions} section="OBSTACLE" /></div>
+            <div className="setting-list">
+              <FeatureRows snap={snap} actions={actions} section="OBSTACLE" />
+              <ObstaclePhotosRow duid={snap.duid} />
+            </div>
           </Panel>
         )}
 
@@ -486,6 +489,42 @@ function FeatureRows({ snap, actions, section }: { snap: VacuumSnapshot; actions
         </SettingRow>
       ))}
     </>
+  );
+}
+
+interface ObstaclePhotosReply { cameraStatus: number | null; on: boolean; sent: number | null; error: unknown }
+
+/** The camera setting that makes the robot keep a photo of each obstacle; hidden on robots without one. */
+function ObstaclePhotosRow({ duid }: { duid: string }) {
+  const [reply, setReply] = useState<ObstaclePhotosReply | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void call<ObstaclePhotosReply>(duid, 'obstaclePhotos', {}).then((r) => { if (alive) setReply(r); }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [duid]);
+  if (!reply || reply.cameraStatus === null) return null;
+  const change = async (on: boolean) => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      const r = await call<ObstaclePhotosReply>(duid, 'obstaclePhotos', { on });
+      setReply(r);
+      if (r.on !== on) setProblem('The robot did not change the setting.');
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const sub = problem ?? (reply.on
+    ? 'The robot keeps a photo of each obstacle it avoids. Tap an obstacle on the map to see it.'
+    : 'Keep a photo of each obstacle the robot avoids. The photos stay on the robot.');
+  return (
+    <SettingRow title="Obstacle photos" sub={sub}>
+      <Switch label="Obstacle photos" checked={reply.on} disabled={busy} onChange={(on) => void change(on)} />
+    </SettingRow>
   );
 }
 

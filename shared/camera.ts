@@ -251,3 +251,34 @@ export function cameraCommandLabel(method: string): string {
   };
   return `${label[method] ?? 'Robot control'} (${method})`;
 }
+
+// ---- Obstacle photos ----------------------------------------------------------------------------
+
+/*
+ * Whether the robot keeps a photo of each obstacle it avoids is bit 10 of camera_status (LocalRock
+ * PR #146). The robot stores the photos itself and sends one when asked with get_photo; nothing is
+ * uploaded. Turning photos on also sets bit 11, "object photo privacy agreed" in the official
+ * parseCameraStatus (local_roborock_server issue #18): without it an a197 refuses the write with
+ * -10005 "Invalid photo parameters". Bit 2 (remote viewing) is the robot's own and a write with it
+ * set is refused (LocalRock issue #136), so it is always sent clear. Every other bit is sent back as read.
+ */
+const OBSTACLE_PHOTOS_BIT = 0x400;
+const OBSTACLE_PHOTOS_AGREED_BIT = 0x800;
+const REMOTE_VIEWING_BIT = 0x4;
+
+export function obstaclePhotosOn(cameraStatus: number): boolean {
+  return (cameraStatus & OBSTACLE_PHOTOS_BIT) !== 0;
+}
+
+/** The camera_status to send so obstacle photos are on or off, or null when it already is. */
+export function cameraStatusWithObstaclePhotos(cameraStatus: number, on: boolean): number | null {
+  if (!Number.isInteger(cameraStatus) || cameraStatus < 0 || obstaclePhotosOn(cameraStatus) === on) return null;
+  const value = on ? cameraStatus | OBSTACLE_PHOTOS_BIT | OBSTACLE_PHOTOS_AGREED_BIT : cameraStatus & ~OBSTACLE_PHOTOS_BIT;
+  return value & ~REMOTE_VIEWING_BIT;
+}
+
+/** The camera_status word from a get_camera_status answer ([n]), or null. */
+export function cameraStatusFromReply(result: unknown): number | null {
+  const v = Array.isArray(result) ? result[0] : result;
+  return typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : null;
+}
