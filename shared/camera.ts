@@ -21,6 +21,7 @@ const EXPERIMENTAL_VIDEO_MODELS: ReadonlySet<string> = new Set([
   'roborock.vacuum.a21', // Qrevo Slim
   'roborock.vacuum.a135', // Qrevo Curv
   'roborock.vacuum.a156', // Qrevo Edge
+  'roborock.vacuum.a197', // Qrevo EdgeT
   'roborock.vacuum.a147', // Saros 10
   'roborock.vacuum.a144', // Saros 10R
 ]);
